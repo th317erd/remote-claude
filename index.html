@@ -64,6 +64,19 @@
       border-color: #e94560;
     }
 
+    .checkbox-label {
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      color: #aaa;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+
+    .checkbox-label input {
+      cursor: pointer;
+    }
+
     .btn {
       padding: 0.4rem 0.6rem;
       border: none;
@@ -162,6 +175,18 @@
       flex-direction: column;
       overflow: hidden;
       min-height: 0;
+    }
+
+    #terminal-view.initializing #terminal-container {
+      opacity: 0;
+    }
+
+    #terminal-view.initializing .xterm-viewport {
+      scroll-behavior: auto !important;
+    }
+
+    #terminal-container {
+      transition: opacity 0.15s ease-out;
     }
 
     #terminal-container {
@@ -265,6 +290,9 @@
   <header>
     <h1>Remote Claude</h1>
     <div class="header-actions">
+      <label id="bufferedLabel" class="checkbox-label" style="display: none;">
+        <input type="checkbox" id="bufferedMode"> Buffered
+      </label>
       <select id="sessionSelect" class="session-select" style="display: none;">
         <option value="">Switch session...</option>
       </select>
@@ -306,6 +334,8 @@
     const refreshBtn     = document.getElementById('refreshBtn');
     const logoutBtn      = document.getElementById('logoutBtn');
     const sessionSelect  = document.getElementById('sessionSelect');
+    const bufferedMode   = document.getElementById('bufferedMode');
+    const bufferedLabel  = document.getElementById('bufferedLabel');
 
     let terminal   = null;
     let fitAddon   = null;
@@ -373,8 +403,10 @@
 
       sessionsView.style.display  = 'none';
       terminalView.style.display  = 'flex';
+      terminalView.classList.add('initializing');
       backBtn.style.display       = 'inline-block';
       sessionSelect.style.display = 'inline-block';
+      bufferedLabel.style.display = 'flex';
       sessionSelect.value         = sessionName;
       sessionNameEl.textContent   = sessionName;
 
@@ -398,18 +430,161 @@
         terminal.loadAddon(fitAddon);
         terminal.open(terminalEl);
 
+        // Track tmux scroll mode state
+        let inScrollMode = false;
+
+        function sendInput(data) {
+          if (socket && socket.readyState === WebSocket.OPEN)
+            socket.send(JSON.stringify({ type: 'input', data }));
+        }
+
+        function enterScrollMode() {
+          if (!inScrollMode) {
+            inScrollMode = true;
+            // Send Ctrl+b [ to enter tmux copy mode
+            sendInput('\x02[');
+          }
+        }
+
+        function exitScrollMode() {
+          if (inScrollMode) {
+            inScrollMode = false;
+            // Send q to exit tmux copy mode
+            sendInput('q');
+          }
+        }
+
         // Prevent arrow keys from scrolling the viewport
         terminal.attachCustomKeyEventHandler((event) => {
           if (event.type === 'keydown') {
             // Scroll to bottom on any keypress to ensure input goes to terminal
             terminal.scrollToBottom();
+
+            // Exit scroll mode on q press
+            if (event.key === 'q' && inScrollMode) {
+              inScrollMode = false; // tmux will exit copy mode, just update our state
+            }
           }
           return true;
         });
 
+        // Handle mousewheel for tmux scroll mode
+        // Use terminal.element to capture events on the actual xterm canvas
+        setTimeout(() => {
+          const termElement = terminal.element;
+
+          let lastScrollTime = 0;
+          const scrollThrottle = 50; // ms between scroll actions
+
+          termElement.addEventListener('wheel', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            const now = Date.now();
+            if (now - lastScrollTime < scrollThrottle) return;
+            lastScrollTime = now;
+
+            const wasInScrollMode = inScrollMode;
+            enterScrollMode();
+
+            // If just entered scroll mode, position cursor at top/bottom first
+            if (!wasInScrollMode) {
+              // Move cursor to edge of visible area based on scroll direction
+              const moveCmd = event.deltaY < 0 ? '\x1b[A' : '\x1b[B';
+              sendInput(moveCmd.repeat(terminal.rows));
+            }
+
+            // Use arrow keys for line-by-line scrolling (3 lines per tick)
+            const scrollCmd = event.deltaY < 0 ? '\x1b[A' : '\x1b[B';
+            sendInput(scrollCmd.repeat(3));
+          }, { passive: false, capture: true });
+
+          // Exit scroll mode on middle mouse button (mouseup for paste compatibility)
+          termElement.addEventListener('mouseup', (event) => {
+            if (event.button === 1) { // Middle button
+              event.preventDefault();
+              exitScrollMode();
+            }
+          });
+        }, 100);
+
+        // Input buffer for buffered mode
+        let inputBuffer = '';
+
         terminal.onData((data) => {
-          if (socket && socket.readyState === WebSocket.OPEN)
-            socket.send(JSON.stringify({ type: 'input', data }));
+          if (!socket || socket.readyState !== WebSocket.OPEN)
+            return;
+
+          // 'q' while in scroll mode - exit copy mode (both modes)
+          if (data === 'q' && inScrollMode) {
+            inScrollMode = false;
+            sendInput(data);
+            return;
+          }
+
+          // Direct mode (default) - send everything immediately
+          if (!bufferedMode.checked) {
+            sendInput(data);
+            return;
+          }
+
+          // Buffered mode - batch input and send on Enter
+          const code = data.charCodeAt(0);
+
+          // Ctrl+C - send immediately to cancel, clear buffer
+          if (data === '\x03') {
+            inputBuffer = '';
+            sendInput(data);
+            return;
+          }
+
+          // Ctrl+D - send immediately (EOF)
+          if (data === '\x04') {
+            sendInput(data);
+            return;
+          }
+
+          // Enter (carriage return) - send buffer + enter
+          if (data === '\r') {
+            sendInput(inputBuffer + '\r');
+            inputBuffer = '';
+            return;
+          }
+
+          // Backspace/Delete - edit buffer locally
+          if (data === '\x7f' || data === '\b') {
+            if (inputBuffer.length > 0) {
+              inputBuffer = inputBuffer.slice(0, -1);
+            }
+            return;
+          }
+
+          // Escape sequences (arrows, etc.) - send immediately for navigation
+          if (data.startsWith('\x1b')) {
+            sendInput(data);
+            return;
+          }
+
+          // Tab - send buffer + tab immediately for completion
+          if (data === '\t') {
+            sendInput(inputBuffer + data);
+            inputBuffer = '';
+            return;
+          }
+
+          // Regular printable characters - just buffer (no local echo)
+          if (code >= 32) {
+            inputBuffer += data;
+            return;
+          }
+
+          // Other control characters - send immediately
+          sendInput(data);
+        });
+
+        // Clear buffer when switching modes
+        bufferedMode.addEventListener('change', () => {
+          inputBuffer = '';
         });
 
         // Handle resize and orientation change
@@ -440,6 +615,7 @@
         function resumeConnection() {
           if (currentSession && terminalView.style.display !== 'none') {
             if (!socket || socket.readyState !== WebSocket.OPEN) {
+              terminalView.classList.add('initializing');
               setTimeout(() => {
                 resizeTerminal();
                 initWebSocket(currentSession);
@@ -465,17 +641,33 @@
 
       terminal.clear();
 
+      // Delay initialization to let layout settle
       setTimeout(() => {
         fitAddon.fit();
         initWebSocket(sessionName);
+        // Terminal will be revealed by onmessage handler after data settles
       }, 50);
     }
+
+    let lastCols = 0;
+    let lastRows = 0;
 
     function resizeTerminal() {
       if (!fitAddon || !terminal)
         return;
 
+      // Don't resize during initialization - it causes extra data sends
+      if (terminalView.classList.contains('initializing'))
+        return;
+
       fitAddon.fit();
+
+      // Only send resize if dimensions actually changed
+      if (terminal.cols === lastCols && terminal.rows === lastRows)
+        return;
+
+      lastCols = terminal.cols;
+      lastRows = terminal.rows;
 
       if (socket && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({
@@ -492,25 +684,52 @@
 
       socket = new WebSocket(wsUrl);
 
+      // Track when to reveal terminal after data settles
+      let revealTimeout = null;
+      let connectionTime = null;
+
+      function revealTerminal() {
+        if (terminalView.classList.contains('initializing')) {
+          terminalView.classList.remove('initializing');
+        }
+      }
+
       socket.onopen = () => {
         statusEl.textContent = 'Connected';
         statusEl.className   = 'status-connected';
+        connectionTime = Date.now();
 
+        // Send initial size and track it to avoid duplicate resize events
+        lastCols = terminal.cols;
+        lastRows = terminal.rows;
         socket.send(JSON.stringify({
           type: 'resize',
-          cols: terminal.cols,
-          rows: terminal.rows,
+          cols: lastCols,
+          rows: lastRows,
         }));
 
         terminal.focus();
+
+        // Fallback reveal in case no data arrives (empty session)
+        setTimeout(revealTerminal, 400);
       };
 
       socket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
 
-          if (msg.type === 'output')
+          if (msg.type === 'output') {
             terminal.write(msg.data);
+
+            // Debounce reveal - wait for data to stop arriving
+            // Also ensure minimum 250ms since connection to let resize settle
+            if (terminalView.classList.contains('initializing')) {
+              if (revealTimeout) clearTimeout(revealTimeout);
+              const elapsed = Date.now() - connectionTime;
+              const delay = Math.max(150, 250 - elapsed);
+              revealTimeout = setTimeout(revealTerminal, delay);
+            }
+          }
         } catch (err) {
           // Ignore
         }
@@ -539,6 +758,7 @@
       sessionsView.style.display  = 'block';
       backBtn.style.display       = 'none';
       sessionSelect.style.display = 'none';
+      bufferedLabel.style.display = 'none';
 
       fetchSessions();
     }
