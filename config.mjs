@@ -35,7 +35,7 @@ export const config = {
   host:          get('host', '0.0.0.0'),
   sessionSecret: get('sessionSecret', 'change-this-secret-in-production'),
   usersFile:     get('usersFile', join(__dirname, 'users.json')),
-  cookieMaxAge:  parseInt(get('cookieMaxAge', 86400000), 10), // 24 hours
+  cookieMaxAge:  parseInt(get('cookieMaxAge', 2592000000), 10), // 30 days
 };
 
 export default config;

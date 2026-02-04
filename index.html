@@ -369,6 +369,7 @@
         socket.close();
 
       currentSession = sessionName;
+      localStorage.setItem('currentSession', sessionName);
 
       sessionsView.style.display  = 'none';
       terminalView.style.display  = 'flex';
@@ -397,6 +398,15 @@
         terminal.loadAddon(fitAddon);
         terminal.open(terminalEl);
 
+        // Prevent arrow keys from scrolling the viewport
+        terminal.attachCustomKeyEventHandler((event) => {
+          if (event.type === 'keydown') {
+            // Scroll to bottom on any keypress to ensure input goes to terminal
+            terminal.scrollToBottom();
+          }
+          return true;
+        });
+
         terminal.onData((data) => {
           if (socket && socket.readyState === WebSocket.OPEN)
             socket.send(JSON.stringify({ type: 'input', data }));
@@ -417,10 +427,39 @@
         window.addEventListener('resize', handleResize);
         window.addEventListener('orientationchange', handleResize);
 
-        // Handle visibility change (for iOS keyboard)
+        // Handle visibility/focus changes - suspend when hidden, reconnect when visible
+        function suspendConnection() {
+          if (socket && currentSession) {
+            socket.close();
+            socket = null;
+            statusEl.textContent = 'Suspended';
+            statusEl.className   = 'status-disconnected';
+          }
+        }
+
+        function resumeConnection() {
+          if (currentSession && terminalView.style.display !== 'none') {
+            if (!socket || socket.readyState !== WebSocket.OPEN) {
+              setTimeout(() => {
+                resizeTerminal();
+                initWebSocket(currentSession);
+              }, 100);
+            }
+          }
+        }
+
         document.addEventListener('visibilitychange', () => {
-          if (!document.hidden && terminalView.style.display !== 'none')
-            resizeTerminal();
+          if (document.hidden) {
+            suspendConnection();
+          } else {
+            resumeConnection();
+          }
+        });
+
+        // Additional events for mobile reliability
+        window.addEventListener('pagehide', suspendConnection);
+        window.addEventListener('pageshow', (e) => {
+          if (e.persisted) resumeConnection();
         });
       }
 
@@ -494,6 +533,7 @@
 
       socket         = null;
       currentSession = null;
+      localStorage.removeItem('currentSession');
 
       terminalView.style.display  = 'none';
       sessionsView.style.display  = 'block';
@@ -520,8 +560,14 @@
       window.location.href = '/claude/login';
     });
 
-    // Initial load
-    fetchSessions();
+    // Initial load - restore session if one was active
+    (async () => {
+      await fetchSessions();
+      const savedSession = localStorage.getItem('currentSession');
+      if (savedSession && sessions.some(s => s.name === savedSession)) {
+        connectToSession(savedSession);
+      }
+    })();
   </script>
 </body>
 </html>
