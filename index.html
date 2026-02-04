@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Remote Claude</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: #16213e;
+      padding: 0.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #333;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      color: #e94560;
+      font-size: 1rem;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    .session-select {
+      padding: 0.4rem;
+      background: #0f0f23;
+      border: 1px solid #333;
+      border-radius: 4px;
+      color: #eee;
+      font-size: 0.85rem;
+      max-width: 120px;
+    }
+
+    .session-select:focus {
+      outline: none;
+      border-color: #e94560;
+    }
+
+    .btn {
+      padding: 0.4rem 0.6rem;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.8rem;
+      touch-action: manipulation;
+    }
+
+    .btn-primary {
+      background: #e94560;
+      color: white;
+    }
+
+    .btn-primary:hover, .btn-primary:active {
+      background: #ff6b6b;
+    }
+
+    .btn-secondary {
+      background: #333;
+      color: #eee;
+    }
+
+    .btn-secondary:hover, .btn-secondary:active {
+      background: #444;
+    }
+
+    .btn:disabled {
+      background: #666;
+      cursor: not-allowed;
+    }
+
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    #sessions-view {
+      flex: 1;
+      padding: 1rem;
+      overflow-y: auto;
+    }
+
+    #sessions-view h2 {
+      font-size: 1.1rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .sessions-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.75rem;
+    }
+
+    .session-card {
+      background: #16213e;
+      padding: 1rem;
+      border-radius: 8px;
+      border: 1px solid #333;
+      cursor: pointer;
+      transition: border-color 0.2s;
+      touch-action: manipulation;
+    }
+
+    .session-card:hover, .session-card:active {
+      border-color: #e94560;
+    }
+
+    .session-name {
+      font-size: 1.1rem;
+      font-weight: bold;
+      margin-bottom: 0.25rem;
+    }
+
+    .session-info {
+      color: #888;
+      font-size: 0.85rem;
+    }
+
+    .session-attached {
+      display: inline-block;
+      background: #4caf50;
+      color: white;
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.7rem;
+      margin-top: 0.4rem;
+    }
+
+    #terminal-view {
+      flex: 1;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    #terminal-container {
+      flex: 1;
+      background: #000;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    #terminal {
+      height: 100%;
+      width: 100%;
+    }
+
+    /* Make xterm use full space */
+    #terminal .xterm {
+      height: 100%;
+      padding: 4px;
+    }
+
+    #terminal .xterm-viewport {
+      overflow-y: auto !important;
+    }
+
+    .status-bar {
+      background: #16213e;
+      padding: 0.3rem 0.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-top: 1px solid #333;
+      font-size: 0.75rem;
+      flex-shrink: 0;
+    }
+
+    .status-connected {
+      color: #4caf50;
+    }
+
+    .status-disconnected {
+      color: #f44336;
+    }
+
+    .no-sessions {
+      text-align: center;
+      color: #888;
+      padding: 1.5rem;
+      font-size: 0.9rem;
+    }
+
+    .loading {
+      text-align: center;
+      color: #888;
+      padding: 1.5rem;
+    }
+
+    /* Desktop: wider session cards */
+    @media (min-width: 600px) {
+      header {
+        padding: 0.75rem 1rem;
+      }
+
+      h1 {
+        font-size: 1.25rem;
+      }
+
+      .header-actions {
+        gap: 0.75rem;
+      }
+
+      .btn {
+        padding: 0.5rem 1rem;
+        font-size: 0.9rem;
+      }
+
+      .session-select {
+        max-width: 180px;
+      }
+
+      #sessions-view {
+        padding: 1.5rem;
+      }
+
+      .sessions-grid {
+        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+        gap: 1rem;
+      }
+
+      .session-card {
+        padding: 1.5rem;
+      }
+
+      .status-bar {
+        padding: 0.5rem 1rem;
+        font-size: 0.85rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Remote Claude</h1>
+    <div class="header-actions">
+      <select id="sessionSelect" class="session-select" style="display: none;">
+        <option value="">Switch session...</option>
+      </select>
+      <button id="backBtn" class="btn btn-secondary" style="display: none;">Back to Sessions</button>
+      <button id="refreshBtn" class="btn btn-secondary">Refresh</button>
+      <button id="logoutBtn" class="btn btn-secondary">Logout</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="sessions-view">
+      <h2>Tmux Sessions</h2>
+      <div id="sessions-list" class="loading">Loading sessions...</div>
+    </div>
+
+    <div id="terminal-view">
+      <div id="terminal-container">
+        <div id="terminal"></div>
+      </div>
+      <div class="status-bar">
+        <span id="status">Disconnected</span>
+        <span id="session-name"></span>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+  <script>
+    'use strict';
+
+    const sessionsView   = document.getElementById('sessions-view');
+    const terminalView   = document.getElementById('terminal-view');
+    const sessionsList   = document.getElementById('sessions-list');
+    const terminalEl     = document.getElementById('terminal');
+    const statusEl       = document.getElementById('status');
+    const sessionNameEl  = document.getElementById('session-name');
+    const backBtn        = document.getElementById('backBtn');
+    const refreshBtn     = document.getElementById('refreshBtn');
+    const logoutBtn      = document.getElementById('logoutBtn');
+    const sessionSelect  = document.getElementById('sessionSelect');
+
+    let terminal   = null;
+    let fitAddon   = null;
+    let socket     = null;
+    let sessions   = [];
+    let currentSession = null;
+
+    async function fetchSessions() {
+      try {
+        const response = await fetch('/claude/api/sessions');
+        const data     = await response.json();
+
+        if (!response.ok)
+          throw new Error(data.error || 'Failed to fetch sessions');
+
+        sessions = data.sessions;
+        renderSessions();
+        updateSessionSelect();
+      } catch (err) {
+        sessionsList.innerHTML = '<p class="no-sessions">Failed to load sessions</p>';
+      }
+    }
+
+    function renderSessions() {
+      if (sessions.length === 0) {
+        sessionsList.innerHTML = '<p class="no-sessions">No tmux sessions found. Create one with: tmux new -s session-name</p>';
+        sessionsList.className = '';
+        return;
+      }
+
+      sessionsList.className = 'sessions-grid';
+      sessionsList.innerHTML = sessions.map((s) => `
+        <div class="session-card" data-session="${s.name}">
+          <div class="session-name">${escapeHtml(s.name)}</div>
+          <div class="session-info">${s.windows} window${(s.windows !== 1) ? 's' : ''}</div>
+          ${(s.attached) ? '<span class="session-attached">Attached</span>' : ''}
+        </div>
+      `).join('');
+
+      sessionsList.querySelectorAll('.session-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          connectToSession(card.dataset.session);
+        });
+      });
+    }
+
+    function updateSessionSelect() {
+      sessionSelect.innerHTML = '<option value="">Switch session...</option>' +
+        sessions.map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`).join('');
+    }
+
+    function escapeHtml(text) {
+      const div       = document.createElement('div');
+      div.textContent = text;
+
+      return div.innerHTML;
+    }
+
+    function connectToSession(sessionName) {
+      if (socket)
+        socket.close();
+
+      currentSession = sessionName;
+
+      sessionsView.style.display  = 'none';
+      terminalView.style.display  = 'flex';
+      backBtn.style.display       = 'inline-block';
+      sessionSelect.style.display = 'inline-block';
+      sessionSelect.value         = sessionName;
+      sessionNameEl.textContent   = sessionName;
+
+      if (!terminal) {
+        let fontSize = (window.innerWidth < 600) ? 12 : 14;
+
+        terminal = new Terminal({
+          cursorBlink:       true,
+          fontSize:          fontSize,
+          fontFamily:        '"Ubuntu Mono", monospace',
+          scrollback:        5000,
+          convertEol:        true,
+          allowProposedApi:  true,
+          theme: {
+            background: '#000000',
+            foreground: '#ffffff',
+          },
+        });
+
+        fitAddon = new FitAddon.FitAddon();
+        terminal.loadAddon(fitAddon);
+        terminal.open(terminalEl);
+
+        terminal.onData((data) => {
+          if (socket && socket.readyState === WebSocket.OPEN)
+            socket.send(JSON.stringify({ type: 'input', data }));
+        });
+
+        // Handle resize and orientation change
+        let resizeTimeout = null;
+        const handleResize = () => {
+          if (resizeTimeout)
+            clearTimeout(resizeTimeout);
+
+          resizeTimeout = setTimeout(() => {
+            if (fitAddon && terminalView.style.display !== 'none')
+              resizeTerminal();
+          }, 100);
+        };
+
+        window.addEventListener('resize', handleResize);
+        window.addEventListener('orientationchange', handleResize);
+
+        // Handle visibility change (for iOS keyboard)
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && terminalView.style.display !== 'none')
+            resizeTerminal();
+        });
+      }
+
+      terminal.clear();
+
+      setTimeout(() => {
+        fitAddon.fit();
+        initWebSocket(sessionName);
+      }, 50);
+    }
+
+    function resizeTerminal() {
+      if (!fitAddon || !terminal)
+        return;
+
+      fitAddon.fit();
+
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+          type: 'resize',
+          cols: terminal.cols,
+          rows: terminal.rows,
+        }));
+      }
+    }
+
+    function initWebSocket(sessionName) {
+      const protocol = (window.location.protocol === 'https:') ? 'wss:' : 'ws:';
+      const wsUrl    = `${protocol}//${window.location.host}/claude/api/?session=${encodeURIComponent(sessionName)}`;
+
+      socket = new WebSocket(wsUrl);
+
+      socket.onopen = () => {
+        statusEl.textContent = 'Connected';
+        statusEl.className   = 'status-connected';
+
+        socket.send(JSON.stringify({
+          type: 'resize',
+          cols: terminal.cols,
+          rows: terminal.rows,
+        }));
+
+        terminal.focus();
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+
+          if (msg.type === 'output')
+            terminal.write(msg.data);
+        } catch (err) {
+          // Ignore
+        }
+      };
+
+      socket.onclose = (event) => {
+        statusEl.textContent = 'Disconnected';
+        statusEl.className   = 'status-disconnected';
+      };
+
+      socket.onerror = () => {
+        statusEl.textContent = 'Connection error';
+        statusEl.className   = 'status-disconnected';
+      };
+    }
+
+    function showSessionsView() {
+      if (socket)
+        socket.close();
+
+      socket         = null;
+      currentSession = null;
+
+      terminalView.style.display  = 'none';
+      sessionsView.style.display  = 'block';
+      backBtn.style.display       = 'none';
+      sessionSelect.style.display = 'none';
+
+      fetchSessions();
+    }
+
+    backBtn.addEventListener('click', showSessionsView);
+
+    refreshBtn.addEventListener('click', () => {
+      if (sessionsView.style.display !== 'none')
+        fetchSessions();
+    });
+
+    sessionSelect.addEventListener('change', () => {
+      if (sessionSelect.value)
+        connectToSession(sessionSelect.value);
+    });
+
+    logoutBtn.addEventListener('click', async () => {
+      await fetch('/claude/api/logout', { method: 'POST' });
+      window.location.href = '/claude/login';
+    });
+
+    // Initial load
+    fetchSessions();
+  </script>
+</body>
+</html>

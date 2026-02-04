@@ -1,0 +1,17 @@
+{
+  "name": "remote-claude",
+  "version": "1.0.0",
+  "description": "Web-based tmux session viewer with authentication",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "add-user": "node cli.mjs add-user"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "express-session": "^1.17.3",
+    "node-pty": "^1.0.0",
+    "ws": "^8.16.0"
+  }
+}
